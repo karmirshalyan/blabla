@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Админ — Заказы</title>
+  <style>
+    body{ font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; margin:0; background:#000; color:#fff; }
+    .w{ max-width:1100px; margin:0 auto; padding:18px; }
+    .card{ background:#333333; border:1px solid #e8e8e8; border-radius:30px; padding:14px; }
+    h1{ margin:0 0 10px; font-size:20px; color:#fff; }
+    .row{ display:flex; gap:10px; flex-wrap:wrap; margin-top:10px; }
+    input{ padding:12px; border:3px solid rgba(255,255,255,.16); border-radius:30px; font-size:16px; outline:none; background:#171717; color:#fff; min-width: 0; }
+    button{ cursor:pointer; padding:12px 16px; border-radius:30px; border:3px solid rgba(255,255,255,.22); background:#171717; color:#fff; font-weight:800; font-size:16px; transition: transform .04s ease, filter .15s ease; }
+    button:hover{ filter:brightness(1.05); }
+    button:active{ transform: translateY(1px); }
+    .btnP{ background:#171717; color:#fff; border-color:#171717; }
+
+    table{ width:100%; border-collapse:collapse; margin-top:10px; }
+    th,td{ text-align:left; padding:12px 8px; border-bottom:1px solid rgba(255,255,255,.10); font-size:14px; vertical-align:top; color:#fff; }
+    th{ font-size:12px; color:rgba(255,255,255,.65); }
+    .pill{ display:inline-flex; padding:6px 10px; border-radius:999px; border:1px solid #eee; background:#171717; font-size:12px; }
+    .muted{ color:#777; }
+    .btns{ display:flex; gap:6px; flex-wrap:wrap; }
+    .steps{ display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; }
+    .step{ padding:10px 14px; border-radius:30px; border:1px solid rgba(255,255,255,.12); background:#171717; font-size:14px; font-weight:800; color:rgba(255,255,255,.85); min-width:150px; text-align:center; }
+    /* АКТИВНЫЙ статус (например, Принят) */
+    .step.a{ background:#ffffff; border-color:#ffffff; color:#171717; box-shadow:0 10px 24px rgba(0,0,0,.25); }
+    .step.white{ background:#171717; border-color:#171717; color:#fff; box-shadow:none; font-size:14px; font-weight: 800; }
+
+    .step.active { background:#171717; color:#fff; border-color:#fff; }
+  </style>
+</head>
+<body>
+  <div class="w">
+    <div class="card">
+      <h1>Админ: последние заказы</h1>
+      <div class="row">
+        <input id="days" type="number" min="1" value="1" style="width:140px" />
+        <button id="load" class="btnP">Загрузить</button>
+        <span id="msg" class="muted"></span>
+      </div>
+
+      <div id="out"></div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwgz9GiNHHlBDh0S-IIF-iLPEXyFcPt8x4-Vy6mnADDMpe77SPvJa6WwUs_YAWaYjfw/exec";
+  const ADMIN_TOKEN = "7234dewqu4748";
+
+  const out = document.getElementById('out');
+  const msg = document.getElementById('msg');
+  const days = document.getElementById('days');
+  const loadBtn = document.getElementById('load');
+
+  function esc(s){ return String(s||'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#039;"); }
+  function fmtDate(iso){ if(!iso) return '—'; try{ const d=new Date(iso); if(isNaN(d.getTime())) return iso; return d.toLocaleString(); }catch(e){ return iso; } }
+
+  function statusLabel(st){
+    st=(st||'').toLowerCase();
+    if(st==='processing') return 'В обработке';
+    if(st==='accepted') return 'Принят';
+    if(st==='preparing') return 'Готовится';
+    if(st==='courier') return 'У курьера';
+    if(st==='delivered') return 'Доставлен';
+    return 'В обработке';
+  }
+
+  function jsonp(params){
+    return new Promise((resolve,reject)=>{
+      const cb="adcb_"+Math.random().toString(36).slice(2);
+      params.callback=cb;
+      const url = SCRIPT_URL + "?" + new URLSearchParams(params).toString();
+      const sc=document.createElement('script');
+      sc.src=url; sc.async=true;
+      const timer=setTimeout(()=>{ cleanup(); reject(new Error('timeout')); }, 12000);
+      function cleanup(){ clearTimeout(timer); sc.remove(); try{ delete window[cb]; }catch(e){ window[cb]=undefined; } }
+      window[cb]=(data)=>{ cleanup(); resolve(data); };
+      sc.onerror=()=>{ cleanup(); reject(new Error('network')); };
+      document.body.appendChild(sc);
+    });
+  }
+
+  async function setStatus(rowId, status){
+    msg.textContent = 'Обновляем статус…';
+    try{
+      const r = await jsonp({ action:'setStatus', token:ADMIN_TOKEN, rowId:String(rowId), status });
+      if(!r || !r.ok) throw new Error((r && r.error) || 'error');
+      msg.textContent = 'Готово ✅';
+      await load();
+    }catch(e){
+      msg.textContent = 'Ошибка: ' + (e.message || e);
+    }
+  }
+
+  function render(items){
+    if(!items.length){
+      out.innerHTML = `<div class="muted" style="margin-top:12px;">Нет заказов за выбранный период.</div>`;
+      return;
+    }
+
+    const rows = items.map(it=>{
+      return `
+        <tr>
+          <td>
+            <div class="pill">${esc(statusLabel(it.status))}</div><br/>
+            <span class="muted">${esc(fmtDate(it.ts))}</span><br/>
+            <span class="muted">rowId: ${esc(it.rowId)}</span>
+          </td>
+          <td>
+            <b>${esc(it.name||'—')}</b><br/>
+            ${esc(it.phone||'—')}<br/>
+            <span class="muted">orderid: ${esc(it.orderid||'—')}</span>
+          </td>
+          <td>${esc(it.products||'—')}</td>
+          <td>${esc(it.address||'—')}</td>
+          <td>
+            <b>${esc(it.price||'—')}</b><br/>
+            <span class="muted">${esc(it.payStatus||'')}</span>
+          </td>
+          <td>
+            <div class="btns">
+              <button class="step ${it.status === 'accepted' ? 'active' : ''}" onclick="window.__set(${it.rowId},'accepted')">Принят</button>
+              <button class="step ${it.status === 'preparing' ? 'active' : ''}" onclick="window.__set(${it.rowId},'preparing')">Готовится</button>
+              <button class="step ${it.status === 'courier' ? 'active' : ''}" onclick="window.__set(${it.rowId},'courier')">У курьера</button>
+              <button class="step ${it.status === 'delivered' ? 'active' : ''}" onclick="window.__set(${it.rowId},'delivered')">Доставлен</button>
+            </div>
+            <div class="muted" style="margin-top:6px;">Обновлено: ${esc(fmtDate(it.statusUpdated))}</div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    out.innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>Статус</th>
+            <th>Клиент</th>
+            <th>Товары</th>
+            <th>Адрес</th>
+            <th>Оплата</th>
+            <th>Управление</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    `;
+  }
+
+  async function load(){
+    out.innerHTML = '';
+    msg.textContent = 'Загружаем…';
+    try{
+      const r = await jsonp({ action:'listRecent', token:ADMIN_TOKEN, days:String(days.value||1) });
+      if(!r || !r.ok) throw new Error((r && r.error) || 'error');
+      render(r.items || []);
+      msg.textContent = 'Ок';
+    }catch(e){
+      msg.textContent = 'Ошибка: ' + (e.message || e);
+    }
+  }
+
+  window.__set = setStatus;
+  loadBtn.addEventListener('click', load);
+  load();
+})();
+</script>
+</body>
+</html>
